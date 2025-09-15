@@ -1,0 +1,224 @@
+version: '3.8'
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: dev-mysql
+    restart: always
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    ports:
+      - "${MYSQL_PORT}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ${LOGS_DIR}/mysql:/var/log/mysql
+      - ./configs/mysql:/etc/mysql/conf.d
+    networks:
+      - dev-network
+    deploy:
+      resources:
+        limits:
+          memory: ${MYSQL_MEMORY}
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      timeout: 20s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: dev-redis
+    restart: always
+    command: redis-server --appendonly yes
+    ports:
+      - "${REDIS_PORT}:6379"
+    volumes:
+      - redis_data:/data
+      - ${LOGS_DIR}/redis:/var/log/redis
+    networks:
+      - dev-network
+    deploy:
+      resources:
+        limits:
+          memory: ${REDIS_MEMORY}
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+
+  rocketmq-namesrv:
+    image: apache/rocketmq:5.1.4
+    container_name: dev-rocketmq-namesrv
+    restart: always
+    environment:
+      JAVA_OPT: "-Duser.home=/opt -Xms256m -Xmx256m -Xmn128m"
+    ports:
+      - "${ROCKETMQ_NAMESRV_PORT}:9876"
+    volumes:
+      - rocketmq_namesrv_logs:/home/rocketmq/logs
+      - rocketmq_namesrv_store:/home/rocketmq/store
+    networks:
+      - dev-network
+    command: ["sh", "mqnamesrv"]
+
+  rocketmq-broker:
+    image: apache/rocketmq:5.1.4
+    container_name: dev-rocketmq-broker
+    restart: always
+    environment:
+      NAMESRV_ADDR: "rocketmq-namesrv:9876"
+      JAVA_OPT: "-Duser.home=/opt -Xms256m -Xmx256m -Xmn128m"
+    ports:
+      - "${ROCKETMQ_BROKER_PORT}:10911"
+      - "10909:10909"
+    volumes:
+      - rocketmq_broker_logs:/home/rocketmq/logs
+      - rocketmq_broker_store:/home/rocketmq/store
+      - ./configs/rocketmq/broker.conf:/home/rocketmq/rocketmq-5.1.4/conf/broker.conf
+    networks:
+      - dev-network
+    depends_on:
+      - rocketmq-namesrv
+    command: ["sh", "mqbroker", "-c", "/home/rocketmq/rocketmq-5.1.4/conf/broker.conf"]
+
+  rocketmq-console:
+    image: styletang/rocketmq-console-ng
+    container_name: dev-rocketmq-console
+    restart: always
+    environment:
+      JAVA_OPTS: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
+    ports:
+      - "${ROCKETMQ_CONSOLE_PORT}:8080"
+    networks:
+      - dev-network
+    depends_on:
+      - rocketmq-namesrv
+
+  jenkins:
+    image: jenkins/jenkins:lts
+    container_name: dev-jenkins
+    restart: always
+    user: root
+    environment:
+      JAVA_OPTS: "-Xmx${JENKINS_MEMORY}"
+    ports:
+      - "${JENKINS_PORT}:8080"
+      - "${JENKINS_AGENT_PORT}:50000"
+    volumes:
+      - jenkins_home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${LOGS_DIR}/jenkins:/var/log/jenkins
+    networks:
+      - dev-network
+    deploy:
+      resources:
+        limits:
+          memory: ${JENKINS_MEMORY}
+
+  minio:
+    image: minio/minio:latest
+    container_name: dev-minio
+    restart: always
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "${MINIO_PORT}:9000"
+      - "${MINIO_CONSOLE_PORT}:9001"
+    volumes:
+      - minio_data:/data
+      - ${LOGS_DIR}/minio:/var/log/minio
+    command: server /data --console-address ":9001"
+    networks:
+      - dev-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  nexus:
+    image: sonatype/nexus3:latest
+    container_name: dev-nexus
+    restart: always
+    ports:
+      - "${NEXUS_PORT}:8081"
+    volumes:
+      - nexus_data:/nexus-data
+      - ${LOGS_DIR}/nexus:/opt/sonatype/nexus/logs
+    networks:
+      - dev-network
+    environment:
+      - INSTALL4J_ADD_VM_PARAMS=-Xms1g -Xmx1g -XX:MaxDirectMemorySize=2g
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8081/service/rest/v1/status"]
+      interval: 60s
+      timeout: 10s
+      retries: 5
+      start_period: 120s
+
+  portainer:
+    image: portainer/portainer-ce:latest
+    container_name: dev-portainer
+    restart: always
+    ports:
+      - "${PORTAINER_PORT}:9443"
+      - "${PORTAINER_AGENT_PORT}:8000"
+    volumes:
+      - portainer_data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - dev-network
+    command: --admin-password-file /tmp/portainer_password
+    environment:
+      - PORTAINER_PASSWORD=admin123456
+
+  nginx:
+    image: nginx:alpine
+    container_name: dev-nginx
+    restart: always
+    ports:
+      - "${NGINX_PORT}:80"
+      - "${NGINX_HTTPS_PORT}:443"
+    volumes:
+      - ./configs/nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./configs/nginx/conf.d:/etc/nginx/conf.d
+      - ${LOGS_DIR}/nginx:/var/log/nginx
+    networks:
+      - dev-network
+    depends_on:
+      - jenkins
+      - rocketmq-console
+      - minio
+      - nexus
+      - portainer
+
+volumes:
+  mysql_data:
+    driver: local
+  redis_data:
+    driver: local
+  rocketmq_namesrv_logs:
+    driver: local
+  rocketmq_namesrv_store:
+    driver: local
+  rocketmq_broker_logs:
+    driver: local
+  rocketmq_broker_store:
+    driver: local
+  jenkins_home:
+    driver: local
+  minio_data:
+    driver: local
+  nexus_data:
+    driver: local
+  portainer_data:
+    driver: local
+
+networks:
+  dev-network:
+    driver: bridge
+    name: ${NETWORK_NAME}

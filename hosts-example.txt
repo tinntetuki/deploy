@@ -1,0 +1,26 @@
+# Development Environment Hosts Configuration
+# Add these entries to your system hosts file for local development
+
+# For Windows: C:\Windows\System32\drivers\etc\hosts
+# For Linux/Mac: /etc/hosts
+
+# Development Environment - tinntetuki.asia
+127.0.0.1 dev.tinntetuki.asia
+127.0.0.1 jenkins.tinntetuki.asia
+127.0.0.1 rocketmq.tinntetuki.asia
+127.0.0.1 minio.tinntetuki.asia
+127.0.0.1 nexus.tinntetuki.asia
+127.0.0.1 portainer.tinntetuki.asia
+127.0.0.1 mysql.tinntetuki.asia
+127.0.0.1 redis.tinntetuki.asia
+
+# Instructions:
+# 1. Copy the above lines to your hosts file
+# 2. Save the file (admin privileges required)
+# 3. Restart your browser or flush DNS cache
+# 4. Access services using domain names instead of localhost
+
+# DNS flush commands:
+# Windows: ipconfig /flushdns
+# Mac: sudo dscacheutil -flushcache
+# Linux: sudo systemctl restart systemd-resolved

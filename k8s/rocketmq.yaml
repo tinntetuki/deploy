@@ -1,0 +1,203 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rocketmq-broker-config
+  namespace: development
+data:
+  broker.conf: |
+    brokerClusterName=DefaultCluster
+    brokerName=broker-a
+    brokerId=0
+    deleteWhen=04
+    fileReservedTime=48
+    brokerRole=ASYNC_MASTER
+    flushDiskType=ASYNC_FLUSH
+    namesrvAddr=rocketmq-namesrv:9876
+    brokerIP1=rocketmq-broker
+    listenPort=10911
+    storePathRootDir=/home/rocketmq/store
+    storePathCommitLog=/home/rocketmq/store/commitlog
+    storePathConsumeQueue=/home/rocketmq/store/consumequeue
+    storePathIndex=/home/rocketmq/store/index
+    mapedFileSizeCommitLog=1073741824
+    mapedFileSizeConsumeQueue=300000
+    destroyMapedFileIntervalForcibly=120000
+    redeleteHangedFileInterval=120000
+    diskMaxUsedSpaceRatio=88
+    checkTransactionMessageEnable=false
+
+---
+# RocketMQ NameServer
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-namesrv
+  namespace: development
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rocketmq-namesrv
+  template:
+    metadata:
+      labels:
+        app: rocketmq-namesrv
+    spec:
+      containers:
+      - name: rocketmq-namesrv
+        image: apache/rocketmq:5.1.4
+        command: ["sh", "mqnamesrv"]
+        env:
+        - name: JAVA_OPT
+          value: "-Duser.home=/opt -Xms256m -Xmx256m -Xmn128m"
+        ports:
+        - containerPort: 9876
+        resources:
+          limits:
+            memory: 512Mi
+            cpu: 500m
+          requests:
+            memory: 256Mi
+            cpu: 250m
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-namesrv
+  namespace: development
+spec:
+  selector:
+    app: rocketmq-namesrv
+  ports:
+  - port: 9876
+    targetPort: 9876
+  type: ClusterIP
+
+---
+# RocketMQ Broker
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rocketmq-broker-pvc
+  namespace: development
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-broker
+  namespace: development
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rocketmq-broker
+  template:
+    metadata:
+      labels:
+        app: rocketmq-broker
+    spec:
+      containers:
+      - name: rocketmq-broker
+        image: apache/rocketmq:5.1.4
+        command: ["sh", "mqbroker", "-c", "/home/rocketmq/rocketmq-5.1.4/conf/broker.conf"]
+        env:
+        - name: NAMESRV_ADDR
+          value: "rocketmq-namesrv:9876"
+        - name: JAVA_OPT
+          value: "-Duser.home=/opt -Xms256m -Xmx256m -Xmn128m"
+        ports:
+        - containerPort: 10911
+        - containerPort: 10909
+        volumeMounts:
+        - name: broker-storage
+          mountPath: /home/rocketmq/store
+        - name: broker-config
+          mountPath: /home/rocketmq/rocketmq-5.1.4/conf/broker.conf
+          subPath: broker.conf
+        resources:
+          limits:
+            memory: 512Mi
+            cpu: 500m
+          requests:
+            memory: 256Mi
+            cpu: 250m
+      volumes:
+      - name: broker-storage
+        persistentVolumeClaim:
+          claimName: rocketmq-broker-pvc
+      - name: broker-config
+        configMap:
+          name: rocketmq-broker-config
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-broker
+  namespace: development
+spec:
+  selector:
+    app: rocketmq-broker
+  ports:
+  - name: broker
+    port: 10911
+    targetPort: 10911
+  - name: fastremoting
+    port: 10909
+    targetPort: 10909
+  type: ClusterIP
+
+---
+# RocketMQ Console
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rocketmq-console
+  namespace: development
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: rocketmq-console
+  template:
+    metadata:
+      labels:
+        app: rocketmq-console
+    spec:
+      containers:
+      - name: rocketmq-console
+        image: styletang/rocketmq-console-ng
+        env:
+        - name: JAVA_OPTS
+          value: "-Drocketmq.namesrv.addr=rocketmq-namesrv:9876 -Dcom.rocketmq.sendMessageWithVIPChannel=false"
+        ports:
+        - containerPort: 8080
+        resources:
+          limits:
+            memory: 256Mi
+            cpu: 250m
+          requests:
+            memory: 128Mi
+            cpu: 100m
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: rocketmq-console
+  namespace: development
+spec:
+  selector:
+    app: rocketmq-console
+  ports:
+  - port: 8080
+    targetPort: 8080
+  type: ClusterIP
